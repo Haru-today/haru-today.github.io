@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const AxeBuilder = require('@axe-core/playwright').default;
-const WORKER = 'https://labdam-free-approval.jleegenomics.workers.dev/';
+const WORKER = 'https://repodam.labdam.kr/';
 
 test('AiApp homepage and its locally hosted visual assets render', async ({page,baseURL}) => {
   await page.goto('/',{waitUntil:'load'}); await page.evaluate(()=>document.fonts.ready);
@@ -24,10 +24,16 @@ test('AiApp homepage and its locally hosted visual assets render', async ({page,
 
 test('service routes, safe script and no data input are preserved', async ({page,request}) => {
   await page.goto('/');
-  await expect(page.getByRole('link',{name:'리포담 시작하기',exact:true}).first()).toHaveAttribute('href',WORKER+'labinsight/');
-  await expect(page.getByRole('link',{name:'프로담 시작하기',exact:true}).first()).toHaveAttribute('href','https://prodam.labdam.kr/');
-  await expect(page.getByRole('link',{name:'리포담 서비스 열기',exact:true})).toHaveAttribute('href',WORKER+'labinsight/');
-  await expect(page.getByRole('link',{name:'프로담 서비스 열기',exact:true})).toHaveAttribute('href','https://prodam.labdam.kr/');
+  for (const [name, path, buttons] of [['리포담','labinsight/',4], ['프로담','prodam/',3]]) {
+    const launches = page.getByRole('link', { name: name+' 로그인', exact:true, includeHidden:true });
+    await expect(launches).toHaveCount(buttons);
+    for (const link of await launches.all()) await expect(link).toHaveAttribute('href', WORKER+path);
+    await expect(page.getByRole('link',{name:name+' 서비스 열기',exact:true})).toHaveAttribute('href',WORKER+path);
+    for (const area of ['#main-navigation', 'footer']) {
+      await expect(page.locator(area).getByRole('link',{name,exact:true,includeHidden:true})).toHaveAttribute('href',WORKER+path);
+    }
+  }
+  await expect(page.getByRole('link',{name:'기존 리포담에 로그인'})).toHaveAttribute('href','/labinsight/');
   const caffeine = page.locator('#caffeine-atlas');
   await expect(page.locator('#main-navigation a[href="#caffeine-atlas"]')).toHaveText('카페인 아틀라스');
   await expect(caffeine.getByRole('link',{name:'카페인 아틀라스 홈페이지'})).toHaveAttribute('href','https://labdam.kr/caffeine-atlas/caffeine-sensitivity-app/index.html');
