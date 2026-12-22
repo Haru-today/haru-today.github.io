@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 
 const ROOT = "https://labdam.kr";
 const LEGACY = "https://haru-today.github.io";
+const SERVICES = "https://repodam.labdam.kr";
 const WORKER = "https://labdam-free-approval.jleegenomics.workers.dev";
 export const CHECKS = [
   { path: "/", origin: ROOT, status: 200, kind: "root-home" },
@@ -19,6 +20,14 @@ export const CHECKS = [
   { path: "/caffeine-atlas/", origin: ROOT, status: 200, kind: "caffeine" },
   { path: "/caffeine-atlas/caffeine-sensitivity-app/index.html", origin: ROOT, status: 200, kind: "caffeine" },
   { path: "/caffeine-atlas/caffeine-sensitivity-app/analyzer.html", origin: ROOT, status: 200, kind: "caffeine" },
+  { path: "/labinsight/", origin: SERVICES, status: 303, kind: "worker-login" },
+  { path: "/labinsight/report.html", origin: SERVICES, status: 303, kind: "worker-login" },
+  { path: "/prodam/", origin: SERVICES, status: 303, kind: "worker-login" },
+  { path: "/prodam/index.html", origin: SERVICES, status: 303, kind: "worker-login" },
+  { path: "/labinsight/app.js", origin: SERVICES, status: 401, kind: "worker-deny" },
+  { path: "/prodam/app.js", origin: SERVICES, status: 401, kind: "worker-deny" },
+  { path: "/prodam/vendor/primer3/primer3-core.wasm", origin: SERVICES, status: 401, kind: "worker-deny" },
+  { path: "/login.html", origin: SERVICES, status: 200, kind: "public-login" },
   { path: "/", origin: WORKER, status: 303, kind: "worker-login" },
   { path: "/labinsight/", origin: WORKER, status: 303, kind: "worker-login" },
   { path: "/labinsight/app.js", origin: WORKER, status: 401, kind: "worker-deny" },
@@ -78,7 +87,8 @@ export async function inspectPublicEntry(fetchImpl = fetch) {
           html.includes('name="robots" content="index,follow"') &&
           html.includes('rel="canonical" href="https://labdam.kr/"') &&
           !/noindex/i.test(response.headers.get("X-Robots-Tag") || "") &&
-          html.includes('href="' + WORKER + '/labinsight/"') &&
+          html.includes('href="' + SERVICES + '/labinsight/"') &&
+          html.includes('href="' + SERVICES + '/prodam/"') &&
           !html.includes('/labinsight/app.js');
         if (!ok) detail = "public-root-home-mismatch";
       } else if (ok && x.kind === "labinsight-handoff") {
@@ -100,8 +110,8 @@ export async function inspectPublicEntry(fetchImpl = fetch) {
         if (!ok) detail = "legacy-redirect-mismatch";
       } else if (ok && x.kind === "worker-login") {
         let location = null;
-        try { location = new URL(response.headers.get("Location"), WORKER); } catch (_) {}
-        ok = location?.origin === WORKER && location?.pathname === "/login.html" && location?.searchParams.get("next") === "/labinsight/" &&
+        try { location = new URL(response.headers.get("Location"), x.origin); } catch (_) {}
+        ok = location?.origin === x.origin && location?.pathname === "/login.html" && location?.searchParams.get("next") === (x.path === "/" ? "/labinsight/" : x.path) &&
           /no-store/i.test(response.headers.get("Cache-Control") || "");
         if (!ok) detail = "worker-login-redirect-mismatch";
       } else if (ok && x.kind === "worker-deny") {
@@ -117,7 +127,7 @@ export async function inspectPublicEntry(fetchImpl = fetch) {
       }
       if (ok) detail = "ok";
     } catch (_) { detail = "network-error"; }
-    results.push({ origin: x.origin === ROOT ? "pages" : x.origin === LEGACY ? "legacy" : "worker", path: x.path, expected: x.status, status, ok, detail });
+    results.push({ origin: x.origin === ROOT ? "pages" : x.origin === LEGACY ? "legacy" : x.origin === SERVICES ? "services" : "worker", path: x.path, expected: x.status, status, ok, detail });
   }
   return { ok: results.every(x => x.ok), results };
 }
@@ -131,7 +141,7 @@ async function main() {
         "expected", r.expected, r.ok ? "" : "[" + r.detail + "]");
     }
     if (audit.ok) {
-      console.log("PASS: public LABDAM homepage is live with the approved-user login entry, REPODAM protected; legacy REPODAM app inaccessible, Caffeine Atlas public.");
+      console.log("PASS: public LABDAM homepage is live with the approved-user login entry, REPODAM and PRODAM protected; legacy REPODAM app inaccessible, Caffeine Atlas public.");
       return;
     }
     if (attempt === 6) {

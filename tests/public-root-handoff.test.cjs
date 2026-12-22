@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const ROOT = "https://labdam.kr";
 const LEGACY = "https://haru-today.github.io";
+const SERVICES = "https://repodam.labdam.kr";
 const WORKER = "https://labdam-free-approval.jleegenomics.workers.dev";
 async function load() { return import("../scripts/check-public-root-handoff.mjs"); }
 function fakeFetch(changes = {}) {
@@ -18,7 +19,7 @@ function fakeFetch(changes = {}) {
     if (u.origin === ROOT && u.pathname === "/") {
       return new Response('<meta name="robots" content="index,follow"><link rel="canonical" href="https://labdam.kr/">' +
         '<h1 id="hero-title">검진 결과, <em>내 결과지 기준</em>으로 보세요</h1>' +
-        '<a href="' + WORKER + '/labinsight/">리포담</a>', { status: 200 });
+        '<a href="' + SERVICES + '/labinsight/">리포담</a><a href="' + SERVICES + '/prodam/">프로담</a>', { status: 200 });
     }
     if (u.origin === ROOT && u.pathname === "/labinsight/") {
       return new Response('<meta name="robots" content="noindex,nofollow">' +
@@ -26,6 +27,14 @@ function fakeFetch(changes = {}) {
     }
     if (u.origin === ROOT && u.pathname === "/labinsight/app.js") return new Response(null, { status: 404 });
     if (u.origin === ROOT && u.pathname.startsWith("/caffeine-atlas/")) return new Response("", { status: 200 });
+    if (u.origin === SERVICES && ["/labinsight/", "/labinsight/report.html", "/prodam/", "/prodam/index.html"].includes(u.pathname)) {
+      return new Response(null, { status: 303, headers: {
+        Location: SERVICES + "/login.html?next=" + encodeURIComponent(u.pathname), "Cache-Control": "no-store"
+      } });
+    }
+    if (u.origin === SERVICES && ["/labinsight/app.js", "/prodam/app.js", "/prodam/vendor/primer3/primer3-core.wasm"].includes(u.pathname)) {
+      return new Response("", {status: 401, headers: {"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex"}});
+    }
     if (u.origin === WORKER && u.pathname === "/") return new Response(null,{status:303,headers:{Location:WORKER+'/login.html?next=%2Flabinsight%2F','Cache-Control':'no-store'}});
     if (u.origin === WORKER && u.pathname === "/labinsight/") return new Response(null, { status: 303,
       headers: { Location: WORKER + "/login.html?next=%2Flabinsight%2F", "Cache-Control": "no-store" }
@@ -33,15 +42,29 @@ function fakeFetch(changes = {}) {
     if (u.origin === WORKER && u.pathname === "/labinsight/app.js") return new Response("", {
       status: 401, headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" }
     });
-    if (u.origin === WORKER && u.pathname === "/login.html") return new Response("", { status: 200, headers: { "X-Robots-Tag": "noindex, nofollow" } });
+    if ([WORKER, SERVICES].includes(u.origin) && u.pathname === "/login.html") return new Response("", { status: 200, headers: { "X-Robots-Tag": "noindex, nofollow" } });
     throw Error("Unexpected route");
   };
 }
 test("root homepage, private Worker and Caffeine public demo all pass anonymous checks", async () => {
   const { inspectPublicEntry, CHECKS } = await load();
-  assert.equal(CHECKS.length, 14);
+  assert.equal(CHECKS.length, 22);
   const a = await inspectPublicEntry(fakeFetch());
   assert.equal(a.ok, true, JSON.stringify(a.results.filter(x => !x.ok)));
+});
+test("protected services reject anonymous asset access and preserve each login destination", async () => {
+  const { inspectPublicEntry } = await load();
+  const a = await inspectPublicEntry(fakeFetch({
+    [SERVICES + "/prodam/"]: new Response(null, {status: 303, headers: {
+      Location: SERVICES + "/login.html?next=%2Flabinsight%2F", "Cache-Control": "no-store"
+    }}),
+    [SERVICES + "/labinsight/"]: new Response(null, {status: 200}),
+    [SERVICES + "/prodam/app.js"]: new Response(null, {status: 200}),
+    [SERVICES + "/labinsight/app.js"]: new Response(null, {status: 200})
+  }));
+  assert.equal(a.ok, false);
+  assert.deepEqual(a.results.filter(r => !r.ok).map(r => r.path),
+    ["/labinsight/", "/prodam/", "/labinsight/app.js", "/prodam/app.js"]);
 });
 test("a root that is not the LABDAM homepage is detected, even if Worker itself is secure", async () => {
   const { inspectPublicEntry } = await load();
@@ -54,7 +77,7 @@ test("a root that is not the LABDAM homepage is detected, even if Worker itself 
 test("a homepage noindex header blocks the search-entry audit", async () => {
   const { inspectPublicEntry } = await load();
   const body = '<meta name="robots" content="index,follow"><link rel="canonical" href="https://labdam.kr/">' +
-    '<h1>검진 결과, 내 결과지 기준으로 보세요</h1><a href="' + WORKER + '/labinsight/">리포담</a>';
+    '<h1>검진 결과, 내 결과지 기준으로 보세요</h1><a href="' + SERVICES + '/labinsight/">리포담</a><a href="' + SERVICES + '/prodam/">프로담</a>';
   const a = await inspectPublicEntry(fakeFetch({ [ROOT + "/"]: new Response(body, { status: 200, headers: { "X-Robots-Tag": "noindex" } }) }));
   assert.equal(a.ok, false);
   assert.equal(a.results[0].detail, "public-root-home-mismatch");
@@ -103,6 +126,8 @@ test("real homepage and safe JSON-LD pass, unsafe scripts and wrong headings fai
   const actual = fs.readFileSync("index.html", "utf8");
   assert.equal((await inspectPublicEntry(fakeFetch({[ROOT + "/"]: new Response(actual)}))).ok, true);
   for (const bad of [
+    actual.replaceAll(SERVICES + "/prodam/", "/prodam/"),
+    actual.replaceAll(SERVICES + "/labinsight/", "/labinsight/"),
     actual.replace('검진 결과를 이해하는 시작<br>담이를 준비하고 있어요', '검진 결과를 이해하는 시작<br>다른 시작'),
     actual.replace('<br>담이를 준비하고 있어요', '<br hidden>담이를 준비하고 있어요'),
     actual.replace('</head>', '<script src="/bad.js"></script></head>'),
